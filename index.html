@@ -1,0 +1,596 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Генератор расписания</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<script src="https://cdn.tailwindcss.com"></script>
+<script>
+tailwind.config = { theme: { extend: { fontFamily: { sans: ['"IBM Plex Sans"', 'system-ui', 'sans-serif'] },
+  colors: { ink: '#17212b', paper: '#eef1f4', line: '#d3d9e0', accent: '#2447c5' } } } }
+</script>
+<style>
+  body { font-variant-numeric: tabular-nums; }
+  input[type=number]::-webkit-inner-spin-button { opacity: 1; }
+  .cell-btn { transition: background-color .12s; }
+  .dragover { background-color: #dbe6ff !important; }
+  .lesson-card[draggable=true] { cursor: grab; }
+  .lesson-card.dragging { opacity: .45; }
+  :focus-visible { outline: 2px solid #2447c5; outline-offset: 1px; }
+  @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+</style>
+</head>
+<body class="bg-paper text-ink font-sans min-h-screen">
+
+<header class="bg-white border-b border-line sticky top-0 z-10">
+  <div class="max-w-7xl mx-auto px-4 py-2.5 flex flex-wrap items-center gap-3">
+    <h1 class="text-lg font-semibold mr-2">Генератор расписания</h1>
+    <nav class="flex rounded-md border border-line overflow-hidden text-sm" id="mainTabs"></nav>
+    <div class="flex-1"></div>
+    <span id="timing" class="text-sm text-slate-500"></span>
+    <button onclick="loadDemo()" class="px-3 py-1.5 rounded-md border border-line bg-white hover:bg-slate-50 text-sm">Загрузить демо-кейс</button>
+    <button id="genBtn" onclick="generate()" class="px-4 py-1.5 rounded-md bg-accent text-white text-sm font-medium hover:bg-blue-800 disabled:opacity-60 flex items-center gap-2">
+      <svg id="spinner" class="hidden animate-spin h-4 w-4" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="10" stroke="currentColor" stroke-opacity=".3" stroke-width="4"/><path d="M12 2a10 10 0 0 1 10 10" stroke="currentColor" stroke-width="4"/></svg>
+      <span id="genLabel">Сгенерировать расписание</span>
+    </button>
+  </div>
+  <div class="border-t border-line bg-slate-50">
+    <div id="projectBar" class="max-w-7xl mx-auto px-4 py-1.5 flex flex-wrap items-center gap-2 text-sm"></div>
+  </div>
+</header>
+<input type="file" id="importInput" accept=".json,application/json" class="hidden" onchange="importFile(this)">
+
+<main class="max-w-7xl mx-auto px-4 py-5 space-y-4">
+  <div id="banner"></div>
+  <div id="view"></div>
+</main>
+
+<script>
+// ------------------------------------------------------------------ константы и состояние
+const DAYS = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'];
+const ROOM_TYPES = { classroom: 'Обычная', lab: 'Лаборатория', gym: 'Спортзал' };
+const API = location.protocol === 'file:' ? 'http://127.0.0.1:8000' : '';
+
+function emptyState() {
+  return {
+    days: 6,
+    slots: [
+      { id: 1, name: '1 пара', start: '09:00', end: '10:30' },
+      { id: 2, name: '2 пара', start: '10:40', end: '12:10' },
+      { id: 3, name: '3 пара', start: '12:40', end: '14:10' },
+      { id: 4, name: '4 пара', start: '14:20', end: '15:50' },
+    ],
+    rooms: [], groups: [], teachers: [], subjects: [], lessons: [], pins: [],
+    weights: { windows: 10, preferences: 1, day_penalty: [0, 0, 0, 0, 0, 3, 0] },
+    time_limit_sec: 10,
+  };
+}
+function normalize(c) {
+  const e = emptyState(), s = { ...e, ...c };
+  s.weights = { ...e.weights, ...(c.weights || {}) };
+  s.weights.day_penalty = [...(s.weights.day_penalty || []), 0, 0, 0, 0, 0, 0, 0].slice(0, 7);
+  ['slots', 'rooms', 'groups', 'teachers', 'subjects', 'lessons', 'pins'].forEach(k => { if (!Array.isArray(s[k])) s[k] = e[k]; });
+  return s;
+}
+
+let state = emptyState();
+let result = null;   // ответ /api/generate + cfg (снимок конфигурации) + правки вручную
+let ui = { tab: 'config', mode: 'group', entity: null, teacherId: null, loading: false, banner: null, dragUid: null };
+let proj = { name: null, list: [], dir: '', timer: null, lastJson: '', available: true, status: '' };
+
+// ------------------------------------------------------------------ утилиты
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const nextId = arr => arr.reduce((m, x) => Math.max(m, x.id), 0) + 1;
+const byId = (arr, id) => arr.find(x => x.id === id);
+const inputCls = 'w-full rounded border border-line bg-white px-2 py-1 text-sm';
+const btnCls = 'px-2.5 py-1 rounded-md border border-line bg-white hover:bg-slate-50 text-sm';
+const delBtn = h => `<button onclick="${h}" title="Удалить" class="text-slate-400 hover:text-red-600 px-1.5 text-lg leading-none">×</button>`;
+
+function subjectColor(name) {
+  let h = 0; for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) % 360;
+  return { bg: `hsl(${h} 55% 92%)`, bar: `hsl(${h} 50% 45%)` };
+}
+function upd(coll, id, field, val) { const it = byId(state[coll], id); if (it) it[field] = val; scheduleSave(); }
+function touch() { scheduleSave(); }
+
+// ------------------------------------------------------------------ CRUD
+const pinKey = p => `${p.lesson_id}|${p.day}|${p.slot_id}|${p.room_id}`;
+function cleanPins() {
+  state.pins = state.pins.filter(p => byId(state.lessons, p.lesson_id) && byId(state.slots, p.slot_id) && byId(state.rooms, p.room_id) && p.day < state.days);
+  refreshPinFlags();
+}
+function refreshPinFlags() {
+  if (!result) return;
+  const keys = new Set(state.pins.map(pinKey));
+  result.schedule.forEach(a => { a.pinned = keys.has(pinKey(a)); });
+}
+
+function addSlot() { state.slots.push({ id: nextId(state.slots), name: `${state.slots.length + 1} пара`, start: '16:00', end: '17:30' }); render(); }
+function delSlot(id) {
+  if (state.slots.length <= 1) return;
+  state.slots = state.slots.filter(s => s.id !== id);
+  state.teachers.forEach(t => { t.unavailable = t.unavailable.filter(r => r.slot_id !== id); t.preferred = t.preferred.filter(r => r.slot_id !== id); });
+  cleanPins(); render();
+}
+function addRoom() { state.rooms.push({ id: nextId(state.rooms), name: `Ауд. ${state.rooms.length + 1}`, capacity: 20, type: 'classroom' }); render(); }
+function delRoom(id) { state.rooms = state.rooms.filter(r => r.id !== id); cleanPins(); render(); }
+function addGroup() { state.groups.push({ id: nextId(state.groups), name: `Группа ${state.groups.length + 1}`, size: 20 }); render(); }
+function delGroup(id) { state.groups = state.groups.filter(g => g.id !== id); state.lessons = state.lessons.filter(l => l.group_id !== id); cleanPins(); render(); }
+function addSubject() { state.subjects.push({ id: nextId(state.subjects), name: `Предмет ${state.subjects.length + 1}`, room_type: 'classroom', allowed_days: [] }); render(); }
+function delSubject(id) { state.subjects = state.subjects.filter(s => s.id !== id); state.lessons = state.lessons.filter(l => l.subject_id !== id); cleanPins(); render(); }
+function addTeacher() {
+  const id = nextId(state.teachers);
+  state.teachers.push({ id, name: `Преподаватель ${id}`, unavailable: [], preferred: [], max_per_day: null });
+  ui.teacherId = id; render();
+}
+function delTeacher(id) {
+  state.teachers = state.teachers.filter(t => t.id !== id); state.lessons = state.lessons.filter(l => l.teacher_id !== id);
+  if (ui.teacherId === id) ui.teacherId = null; cleanPins(); render();
+}
+function addLesson() {
+  if (!state.subjects.length || !state.groups.length || !state.teachers.length) { alert('Сначала добавьте хотя бы один предмет, одну группу и одного преподавателя.'); return; }
+  state.lessons.push({ id: nextId(state.lessons), subject_id: state.subjects[0].id, group_id: state.groups[0].id, teacher_id: state.teachers[0].id,
+    per_week: 1, allowed_days: [], room_type: null }); render();
+}
+function delLesson(id) { state.lessons = state.lessons.filter(l => l.id !== id); cleanPins(); render(); }
+function toggleDay(coll, id, d) {
+  const it = byId(state[coll], id); const set = new Set(it.allowed_days || []);
+  set.has(d) ? set.delete(d) : set.add(d); it.allowed_days = [...set].sort(); render();
+}
+function unpin(i) { state.pins.splice(i, 1); refreshPinFlags(); render(); }
+function setSixDays(on) {
+  state.days = on ? 6 : 5;
+  if (!on) {
+    state.teachers.forEach(t => { t.unavailable = t.unavailable.filter(r => r.day < 5); t.preferred = t.preferred.filter(r => r.day < 5); });
+    [...state.lessons, ...state.subjects].forEach(x => { x.allowed_days = (x.allowed_days || []).filter(d => d < 5); });
+    cleanPins();
+  }
+  render();
+}
+
+// Сетка доступности: 0 свободен, 1 желательно, 2 занят
+function cellState(t, d, sid) {
+  if (t.unavailable.some(r => r.day === d && r.slot_id === sid)) return 2;
+  if (t.preferred.some(r => r.day === d && r.slot_id === sid)) return 1;
+  return 0;
+}
+function setCell(t, d, sid, val) {
+  const keep = r => !(r.day === d && r.slot_id === sid);
+  t.unavailable = t.unavailable.filter(keep); t.preferred = t.preferred.filter(keep);
+  if (val === 1) t.preferred.push({ day: d, slot_id: sid });
+  if (val === 2) t.unavailable.push({ day: d, slot_id: sid });
+}
+function cycleCell(tid, d, sid) { const t = byId(state.teachers, tid); setCell(t, d, sid, (cellState(t, d, sid) + 1) % 3); render(); }
+function fillDay(tid, d, val) { const t = byId(state.teachers, tid); state.slots.forEach(s => setCell(t, d, s.id, val)); render(); }
+function onlyPreferred(tid) {
+  const t = byId(state.teachers, tid);
+  if (!t.preferred.length) { alert('Сначала отметьте желаемые слоты зелёным.'); return; }
+  const pref = new Set(t.preferred.map(r => r.day + ':' + r.slot_id));
+  t.unavailable = [];
+  for (let d = 0; d < state.days; d++) state.slots.forEach(s => { if (!pref.has(d + ':' + s.id)) t.unavailable.push({ day: d, slot_id: s.id }); });
+  render();
+}
+
+// ------------------------------------------------------------------ проекты: автосохранение в файловую систему (через бэкенд)
+const projUrl = n => `${API}/api/projects/${encodeURIComponent(n)}`;
+const payload = () => ({ version: 2, config: state, result });
+
+function setStatus(t) { proj.status = t; const el = document.getElementById('saveStatus'); if (el) el.textContent = t; }
+function scheduleSave() {
+  if (!proj.name || !proj.available) return;
+  if (JSON.stringify(payload()) === proj.lastJson) return;
+  clearTimeout(proj.timer); setStatus('Изменения не сохранены…'); proj.timer = setTimeout(saveNow, 600);
+}
+async function saveNow() {
+  if (!proj.name || !proj.available) return;
+  clearTimeout(proj.timer);
+  const body = JSON.stringify(payload());
+  if (body === proj.lastJson) return;
+  try {
+    const r = await fetch(projUrl(proj.name), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body });
+    if (!r.ok) throw new Error((await r.json()).detail || r.status);
+    proj.lastJson = body; setStatus('Сохранено ' + new Date().toLocaleTimeString('ru-RU'));
+  } catch (e) { setStatus('Ошибка сохранения: ' + e.message); }
+}
+async function refreshProjects() {
+  const d = await (await fetch(API + '/api/projects')).json();
+  proj.list = d.projects; proj.dir = d.dir;
+}
+function applyLoaded(data) {
+  state = normalize(data.config || data);
+  result = data.result || null;
+  if (result) { result.schedule.forEach((a, i) => a.uid = i); refreshPinFlags(); }
+  ui.teacherId = state.teachers[0]?.id ?? null; ui.entity = null;
+  ui.tab = result ? 'schedule' : 'config'; ui.banner = null; setTiming('');
+}
+async function openProject(name) {
+  await saveNow();
+  try {
+    const r = await fetch(projUrl(name));
+    if (!r.ok) throw new Error((await r.json()).detail || r.status);
+    applyLoaded(await r.json());
+    proj.name = name; proj.lastJson = JSON.stringify(payload()); localStorage.setItem('lastProject', name);
+    setStatus('Открыт ' + name); render();
+  } catch (e) { showBanner('error', 'Не удалось открыть проект', [String(e.message || e)]); render(); }
+}
+async function newProject() {
+  const name = (prompt('Имя нового проекта (буквы, цифры, пробел, дефис):') || '').trim();
+  if (!name) return;
+  if (proj.list.some(p => p.name === name)) { alert('Проект с таким именем уже есть.'); return; }
+  await saveNow();
+  state = emptyState(); result = null; ui.tab = 'config'; ui.banner = null; ui.teacherId = null; setTiming('');
+  proj.name = name; proj.lastJson = '';
+  await saveNow();
+  try { await refreshProjects(); } catch (e) {}
+  localStorage.setItem('lastProject', name); render();
+}
+async function deleteProject() {
+  if (!proj.name || !confirm(`Удалить файл проекта «${proj.name}»? Это нельзя отменить.`)) return;
+  await fetch(projUrl(proj.name), { method: 'DELETE' });
+  await refreshProjects(); proj.name = null; proj.lastJson = '';
+  if (proj.list.length) await openProject(proj.list[0].name);
+  else { state = emptyState(); result = null; proj.name = 'Расписание'; await saveNow(); await refreshProjects(); render(); }
+}
+async function initProjects() {
+  try {
+    await refreshProjects();
+    const last = localStorage.getItem('lastProject');
+    const name = proj.list.some(p => p.name === last) ? last : proj.list[0]?.name;
+    if (name) await openProject(name);
+    else { proj.name = 'Расписание'; await saveNow(); await refreshProjects(); }
+  } catch (e) { proj.available = false; setStatus('Автосохранение недоступно: нет связи с сервером'); }
+  render();
+}
+function exportFile() {
+  const blob = new Blob([JSON.stringify(payload(), null, 1)], { type: 'application/json' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = (proj.name || 'schedule') + '.json'; a.click();
+  URL.revokeObjectURL(a.href);
+}
+function importFile(input) {
+  const f = input.files[0]; input.value = ''; if (!f) return;
+  const rd = new FileReader();
+  rd.onload = () => {
+    try { applyLoaded(JSON.parse(rd.result)); scheduleSave(); render(); }
+    catch (e) { showBanner('error', 'Не удалось импортировать файл', [String(e.message || e)]); render(); }
+  };
+  rd.readAsText(f);
+}
+
+function renderProjectBar() {
+  const opts = proj.list.map(p => `<option value="${esc(p.name)}" ${p.name === proj.name ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
+  document.getElementById('projectBar').innerHTML = proj.available ? `
+    <span class="text-slate-500">Проект:</span>
+    <select onchange="openProject(this.value)" class="${inputCls} !w-auto min-w-[10rem]">${opts || `<option>${esc(proj.name || '—')}</option>`}</select>
+    <button class="${btnCls}" onclick="newProject()">+ Новый</button>
+    <button class="${btnCls}" onclick="importInput.click()">Импорт…</button>
+    <button class="${btnCls}" onclick="exportFile()">Экспорт</button>
+    <button class="${btnCls} text-red-700" onclick="deleteProject()">Удалить</button>
+    <span class="flex-1"></span>
+    <span id="saveStatus" class="text-slate-600">${esc(proj.status)}</span>
+    <span class="text-xs text-slate-400 hidden md:inline" title="Папка проектов">${esc(proj.dir)}</span>`
+  : `<span class="text-red-700" id="saveStatus">${esc(proj.status)}</span>
+     <button class="${btnCls}" onclick="importInput.click()">Импорт…</button><button class="${btnCls}" onclick="exportFile()">Экспорт</button>`;
+}
+
+// ------------------------------------------------------------------ API расчёта
+async function loadDemo() {
+  if ((state.lessons.length || state.groups.length) && !confirm('Заменить данные текущего проекта демо-кейсом?')) return;
+  try {
+    const d = await (await fetch(API + '/api/demo-data')).json();
+    state = normalize(d); result = null; ui.banner = null; ui.teacherId = state.teachers[0]?.id ?? null; ui.tab = 'config';
+    setTiming(''); render();
+  } catch (e) { showBanner('error', 'Не удалось загрузить демо-данные', [String(e), 'Проверьте, что бэкенд запущен: uvicorn main:app --reload']); render(); }
+}
+
+async function generate() {
+  if (ui.loading) return;
+  cleanPins();
+  ui.loading = true; setLoading(true); ui.banner = null;
+  const t0 = performance.now();
+  try {
+    const r = await fetch(API + '/api/generate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(state) });
+    const data = await r.json();
+    const roundtrip = Math.round(performance.now() - t0);
+    if (r.status === 422 && Array.isArray(data.detail)) {
+      showBanner('error', 'Некорректные данные', data.detail.map(d => `${d.loc.slice(1).join(' → ')}: ${d.msg}`));
+    } else if (r.status === 422) {
+      showBanner('error', 'Некорректные данные', data.errors);
+    } else {
+      setTiming(`Солвер: ${data.solve_time_ms} мс · запрос целиком: ${roundtrip} мс`);
+      if (data.status === 'OPTIMAL' || data.status === 'FEASIBLE') {
+        result = data; result.cfg = JSON.parse(JSON.stringify(state));
+        result.schedule.forEach((a, i) => a.uid = i); refreshPinFlags();
+        ui.tab = 'schedule'; ui.entity = null;
+        if (data.warnings?.length) showBanner('warn', 'Расписание построено', data.warnings);
+      } else {
+        showBanner('error', data.status === 'INFEASIBLE' ? 'Расписание составить невозможно' : 'Расписание не построено', data.errors);
+      }
+    }
+  } catch (e) {
+    showBanner('error', 'Нет связи с бэкендом', [String(e), 'Запустите сервер: uvicorn main:app --reload']);
+  }
+  ui.loading = false; setLoading(false); render();
+}
+function setLoading(on) {
+  document.getElementById('genBtn').disabled = on;
+  document.getElementById('spinner').classList.toggle('hidden', !on);
+  document.getElementById('genLabel').textContent = on ? 'Считаю…' : ((state.pins.length ? 'Пересчитать с закреплёнными' : 'Сгенерировать расписание'));
+}
+function setTiming(t) { document.getElementById('timing').textContent = t; }
+function showBanner(kind, title, lines) { ui.banner = { kind, title, lines: lines || [] }; }
+
+// ------------------------------------------------------------------ ручное редактирование результата
+function effDays(c, l) {
+  const s = byId(c.subjects, l.subject_id); let d = [...Array(c.days).keys()];
+  if (s?.allowed_days?.length) d = d.filter(x => s.allowed_days.includes(x));
+  if (l.allowed_days?.length) d = d.filter(x => l.allowed_days.includes(x));
+  return d;
+}
+const effRoomType = (c, l) => l.room_type || byId(c.subjects, l.subject_id)?.room_type || 'classroom';
+
+function findConflicts(res) {
+  const c = res.cfg, out = {}, add = (uid, m) => (out[uid] ||= []).push(m);
+  const dayName = d => DAYS[d];
+  const groupBy = (keyFn, label) => {
+    const m = {}; res.schedule.forEach(a => (m[keyFn(a)] ||= []).push(a));
+    Object.values(m).filter(v => v.length > 1).forEach(v => v.forEach(a => add(a.uid, `${label}: ${v.filter(b => b !== a).map(b => b.subject).join(', ')} в это же время`)));
+  };
+  groupBy(a => `t${a.teacher_id}|${a.day}|${a.slot_id}`, 'Преподаватель занят');
+  groupBy(a => `g${a.group_id}|${a.day}|${a.slot_id}`, 'У группы уже есть пара');
+  groupBy(a => `r${a.room_id}|${a.day}|${a.slot_id}`, 'Аудитория занята');
+  res.schedule.forEach(a => {
+    const l = byId(c.lessons, a.lesson_id), g = byId(c.groups, a.group_id), r = byId(c.rooms, a.room_id), t = byId(c.teachers, a.teacher_id);
+    if (!l || !g || !r || !t) return;
+    if (r.capacity < g.size) add(a.uid, `Аудитория мала: ${r.capacity} мест, в группе ${g.size}`);
+    if (r.type !== effRoomType(c, l)) add(a.uid, `Нужна аудитория типа «${ROOM_TYPES[effRoomType(c, l)] || effRoomType(c, l)}»`);
+    if (t.unavailable.some(u => u.day === a.day && u.slot_id === a.slot_id)) add(a.uid, 'Преподаватель в это время недоступен');
+    if (!effDays(c, l).includes(a.day)) add(a.uid, `Это занятие нельзя ставить в день «${dayName(a.day)}»`);
+  });
+  return out;
+}
+function calcStats(res) {
+  const c = res.cfg, idx = Object.fromEntries(res.meta.slots.map((s, i) => [s.id, i]));
+  const busy = {}; let hits = 0, windows = 0;
+  res.schedule.forEach(a => {
+    (busy[a.group_id + '|' + a.day] ||= new Set()).add(idx[a.slot_id]);
+    const t = byId(c.teachers, a.teacher_id);
+    if (t?.preferred.some(r => r.day === a.day && r.slot_id === a.slot_id)) hits++;
+  });
+  Object.values(busy).forEach(set => { const arr = [...set]; windows += Math.max(...arr) - Math.min(...arr) + 1 - arr.length; });
+  return { windows, hits };
+}
+function dragStart(e, uid) { ui.dragUid = uid; e.dataTransfer.setData('text/plain', String(uid)); e.dataTransfer.effectAllowed = 'move'; e.currentTarget.classList.add('dragging'); }
+function dragEnd(e) { e.currentTarget.classList.remove('dragging'); }
+function dragOver(e) { e.preventDefault(); e.currentTarget.classList.add('dragover'); }
+function dragLeave(e) { e.currentTarget.classList.remove('dragover'); }
+function dropCard(e, day, slotId) {
+  e.preventDefault(); e.currentTarget.classList.remove('dragover');
+  const a = result.schedule.find(x => x.uid === ui.dragUid); if (!a || (a.day === day && a.slot_id === slotId)) return;
+  editAssignment(a, { day, slot_id: slotId });
+}
+function changeRoom(uid, roomId) {
+  const a = result.schedule.find(x => x.uid === uid), r = byId(result.meta.rooms, roomId);
+  editAssignment(a, { room_id: roomId, room: r.name });
+}
+function editAssignment(a, patch) {   // перенос/смена аудитории; закрепление «едет» вместе с занятием
+  const idx = state.pins.findIndex(p => pinKey(p) === pinKey(a));
+  Object.assign(a, patch);
+  if (idx >= 0) state.pins[idx] = { lesson_id: a.lesson_id, day: a.day, slot_id: a.slot_id, room_id: a.room_id };
+  refreshPinFlags(); render();
+}
+function togglePin(uid) {
+  const a = result.schedule.find(x => x.uid === uid), i = state.pins.findIndex(p => pinKey(p) === pinKey(a));
+  if (i >= 0) state.pins.splice(i, 1); else state.pins.push({ lesson_id: a.lesson_id, day: a.day, slot_id: a.slot_id, room_id: a.room_id });
+  refreshPinFlags(); render();
+}
+function pinAll(on) {
+  state.pins = on ? result.schedule.map(a => ({ lesson_id: a.lesson_id, day: a.day, slot_id: a.slot_id, room_id: a.room_id })) : [];
+  refreshPinFlags(); render();
+}
+
+// ------------------------------------------------------------------ рендер: общее
+function render() {
+  document.getElementById('mainTabs').innerHTML = [['config', 'Конфигурация'], ['schedule', 'Расписание']].map(([k, label]) =>
+    `<button onclick="ui.tab='${k}';render()" class="px-3 py-1.5 ${ui.tab === k ? 'bg-ink text-white' : 'bg-white hover:bg-slate-50'}">${label}</button>`).join('');
+  renderProjectBar();
+  if (!ui.loading) setLoading(false);
+
+  const b = ui.banner, el = document.getElementById('banner');
+  if (b) {
+    const tone = b.kind === 'error' ? 'border-red-300 bg-red-50 text-red-900' : 'border-amber-300 bg-amber-50 text-amber-900';
+    el.innerHTML = `<div class="rounded-md border ${tone} px-4 py-3" role="alert"><p class="font-semibold">${esc(b.title)}</p>
+      <ul class="mt-1 space-y-1 text-sm list-disc pl-5">${b.lines.map(l => `<li>${esc(l)}</li>`).join('')}</ul></div>`;
+  } else el.innerHTML = '';
+
+  document.getElementById('view').innerHTML = ui.tab === 'config' ? renderConfig() : renderSchedule();
+  scheduleSave();
+}
+
+const card = (title, body, action = '') => `<section class="bg-white border border-line rounded-lg">
+  <div class="flex items-center justify-between px-4 py-2.5 border-b border-line"><h2 class="font-semibold">${title}</h2>${action}</div>
+  <div class="p-4 overflow-x-auto">${body}</div></section>`;
+const th = (t, cls = '') => `<th class="text-left font-medium text-slate-500 pb-1.5 pr-2 ${cls}">${t}</th>`;
+const sel = (opts, val, handler) => `<select onchange="${handler}" class="${inputCls}">${opts.map(([v, l]) => `<option value="${esc(v)}" ${String(v) === String(val) ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
+const dayChips = (coll, it) => `<div class="flex gap-1">${DAYS.slice(0, state.days).map((d, i) => `<button onclick="toggleDay('${coll}',${it.id},${i})" class="px-1.5 py-0.5 rounded border text-xs ${(it.allowed_days || []).includes(i) ? 'bg-accent border-accent text-white' : 'bg-white border-line text-slate-500'}">${d}</button>`).join('')}</div>`;
+
+// ------------------------------------------------------------------ рендер: конфигурация
+function renderConfig() {
+  return `<div class="grid lg:grid-cols-2 gap-4">${slotsCard()}${settingsCard()}${roomsCard()}${groupsCard()}</div>
+  <div class="grid gap-4">${subjectsCard()}${teachersCard()}${lessonsCard()}${pinsCard()}</div>`;
+}
+
+function slotsCard() {
+  const rows = state.slots.map(s => `<tr>
+    <td class="pr-2 pb-1.5"><input class="${inputCls}" value="${esc(s.name)}" oninput="upd('slots',${s.id},'name',this.value)"></td>
+    <td class="pr-2 pb-1.5 w-28"><input type="time" class="${inputCls}" value="${esc(s.start)}" oninput="upd('slots',${s.id},'start',this.value)"></td>
+    <td class="pr-2 pb-1.5 w-28"><input type="time" class="${inputCls}" value="${esc(s.end)}" oninput="upd('slots',${s.id},'end',this.value)"></td>
+    <td class="pb-1.5">${delBtn(`delSlot(${s.id})`)}</td></tr>`).join('');
+  return card('Слоты звонков', `<table class="w-full"><thead><tr>${th('Название')}${th('Начало')}${th('Конец')}<th></th></tr></thead><tbody>${rows}</tbody></table>
+    <p class="text-xs text-slate-500 mt-2">Порядок строк = порядок пар в дне (от него зависят «окна»).</p>`,
+    `<button class="${btnCls}" onclick="addSlot()">+ Слот</button>`);
+}
+
+function settingsCard() {
+  const w = state.weights;
+  const pen = DAYS.slice(0, state.days).map((d, i) => `<label class="block text-center"><span class="text-xs text-slate-500">${d}</span>
+    <input type="number" min="0" class="${inputCls} mt-0.5 text-center" value="${w.day_penalty[i] ?? 0}" oninput="state.weights.day_penalty[${i}]=+this.value;touch()"></label>`).join('');
+  return card('Параметры солвера', `
+    <label class="flex items-center gap-2 text-sm mb-3"><input type="checkbox" ${state.days === 6 ? 'checked' : ''} onchange="setSixDays(this.checked)"> Шестидневная неделя (с субботой)</label>
+    <div class="grid grid-cols-3 gap-3 text-sm">
+      <label class="block"><span class="text-slate-500">Штраф за окно</span><input type="number" min="0" class="${inputCls} mt-1" value="${w.windows}" oninput="state.weights.windows=+this.value;touch()"></label>
+      <label class="block"><span class="text-slate-500">Награда за пожелание</span><input type="number" min="0" class="${inputCls} mt-1" value="${w.preferences}" oninput="state.weights.preferences=+this.value;touch()"></label>
+      <label class="block"><span class="text-slate-500">Лимит времени, с</span><input type="number" min="1" max="300" class="${inputCls} mt-1" value="${state.time_limit_sec}" oninput="state.time_limit_sec=+this.value;touch()"></label></div>
+    <p class="text-sm font-medium mt-4 mb-1">Штраф за каждую пару по дням недели</p>
+    <div class="grid gap-2" style="grid-template-columns:repeat(${state.days},minmax(0,1fr))">${pen}</div>
+    <p class="text-xs text-slate-500 mt-3">Минимизируется: окна × штраф + пары по дням × штраф дня − попадания в желаемые слоты × награда. Суббота по умолчанию 3: разрешена, но используется, только если это заметно выгодно.</p>`);
+}
+
+function roomsCard() {
+  const rows = state.rooms.map(r => `<tr>
+    <td class="pr-2 pb-1.5"><input class="${inputCls}" value="${esc(r.name)}" oninput="upd('rooms',${r.id},'name',this.value)"></td>
+    <td class="pr-2 pb-1.5 w-24"><input type="number" min="1" class="${inputCls}" value="${r.capacity}" oninput="upd('rooms',${r.id},'capacity',+this.value)"></td>
+    <td class="pr-2 pb-1.5 w-40">${sel(Object.entries(ROOM_TYPES), r.type, `upd('rooms',${r.id},'type',this.value)`)}</td>
+    <td class="pb-1.5">${delBtn(`delRoom(${r.id})`)}</td></tr>`).join('');
+  return card('Аудитории', state.rooms.length ? `<table class="w-full"><thead><tr>${th('Название')}${th('Мест')}${th('Тип')}<th></th></tr></thead><tbody>${rows}</tbody></table>`
+    : '<p class="text-sm text-slate-500">Аудиторий нет. Добавьте их или загрузите демо-кейс.</p>', `<button class="${btnCls}" onclick="addRoom()">+ Аудитория</button>`);
+}
+
+function groupsCard() {
+  const rows = state.groups.map(g => `<tr>
+    <td class="pr-2 pb-1.5"><input class="${inputCls}" value="${esc(g.name)}" oninput="upd('groups',${g.id},'name',this.value)"></td>
+    <td class="pr-2 pb-1.5 w-28"><input type="number" min="1" class="${inputCls}" value="${g.size}" oninput="upd('groups',${g.id},'size',+this.value)"></td>
+    <td class="pb-1.5">${delBtn(`delGroup(${g.id})`)}</td></tr>`).join('');
+  return card('Группы', state.groups.length ? `<table class="w-full"><thead><tr>${th('Название')}${th('Человек')}<th></th></tr></thead><tbody>${rows}</tbody></table>`
+    : '<p class="text-sm text-slate-500">Групп нет.</p>', `<button class="${btnCls}" onclick="addGroup()">+ Группа</button>`);
+}
+
+function subjectsCard() {
+  const rows = state.subjects.map(s => `<tr>
+    <td class="pr-2 pb-1.5 min-w-[12rem]"><input class="${inputCls}" value="${esc(s.name)}" oninput="upd('subjects',${s.id},'name',this.value)"></td>
+    <td class="pr-2 pb-1.5 w-44">${sel(Object.entries(ROOM_TYPES), s.room_type, `upd('subjects',${s.id},'room_type',this.value)`)}</td>
+    <td class="pr-2 pb-1.5">${dayChips('subjects', s)}</td>
+    <td class="pb-1.5">${delBtn(`delSubject(${s.id})`)}</td></tr>`).join('');
+  return card('Предметы', state.subjects.length ? `<table class="w-full"><thead><tr>${th('Название')}${th('Нужная аудитория')}${th('Только в дни')}<th></th></tr></thead><tbody>${rows}</tbody></table>
+    <p class="text-xs text-slate-500 mt-2">Тип аудитории и дни задаются предмету один раз и действуют для всей его нагрузки. Если дни не выбраны — любой день.</p>`
+    : '<p class="text-sm text-slate-500">Предметов нет. Добавьте предмет, затем выбирайте его в нагрузке.</p>', `<button class="${btnCls}" onclick="addSubject()">+ Предмет</button>`);
+}
+
+function teachersCard() {
+  const rows = state.teachers.map(t => `<tr class="${t.id === ui.teacherId ? 'bg-blue-50' : ''}">
+    <td class="pr-2 py-1"><input class="${inputCls}" value="${esc(t.name)}" oninput="upd('teachers',${t.id},'name',this.value)"></td>
+    <td class="pr-2 py-1 w-36"><input type="number" min="1" placeholder="без лимита" class="${inputCls}" value="${t.max_per_day ?? ''}" oninput="upd('teachers',${t.id},'max_per_day',this.value===''?null:+this.value)"></td>
+    <td class="py-1 whitespace-nowrap"><button class="${btnCls}" onclick="ui.teacherId=${t.id};render()">Сетка</button> ${delBtn(`delTeacher(${t.id})`)}</td></tr>`).join('');
+  const t = byId(state.teachers, ui.teacherId);
+  const legend = `<div class="flex gap-3 text-xs text-slate-600 mb-2">
+    <span><i class="inline-block w-3 h-3 rounded-sm border border-line bg-white align-middle"></i> Свободен</span>
+    <span><i class="inline-block w-3 h-3 rounded-sm bg-emerald-300 align-middle"></i> Желательно</span>
+    <span><i class="inline-block w-3 h-3 rounded-sm bg-red-300 align-middle"></i> Занят (нельзя)</span></div>`;
+  let grid = '<p class="text-sm text-slate-500">Выберите преподавателя кнопкой «Сетка».</p>';
+  if (t) {
+    const head = DAYS.slice(0, state.days).map((d, i) => `<th class="px-1 pb-1.5 font-medium text-slate-500 text-center">${d}
+      <div class="flex gap-0.5 justify-center mt-0.5">
+        <button title="Весь день свободен" onclick="fillDay(${t.id},${i},0)" class="w-4 h-4 rounded-sm border border-line bg-white"></button>
+        <button title="Весь день желателен" onclick="fillDay(${t.id},${i},1)" class="w-4 h-4 rounded-sm bg-emerald-300"></button>
+        <button title="Весь день занят" onclick="fillDay(${t.id},${i},2)" class="w-4 h-4 rounded-sm bg-red-300"></button></div></th>`).join('');
+    const body = state.slots.map(s => `<tr><td class="pr-3 py-0.5 text-slate-500 whitespace-nowrap text-sm">${esc(s.name)}<span class="text-xs"> ${esc(s.start)}</span></td>
+      ${DAYS.slice(0, state.days).map((_, d) => {
+        const st = cellState(t, d, s.id);
+        const cls = ['bg-white border-line text-slate-300', 'bg-emerald-300 border-emerald-400 text-emerald-900', 'bg-red-300 border-red-400 text-red-900'][st];
+        return `<td class="p-0.5"><button onclick="cycleCell(${t.id},${d},${s.id})" class="cell-btn w-full h-9 min-w-[3.25rem] rounded border text-xs ${cls}">${['', 'желат.', 'занят'][st]}</button></td>`;
+      }).join('')}</tr>`).join('');
+    grid = `<h3 class="font-medium mb-1">Доступность: ${esc(t.name)}</h3>${legend}<table><thead><tr><th></th>${head}</tr></thead><tbody>${body}</tbody></table>
+      <div class="flex items-center gap-3 mt-2"><button class="${btnCls}" onclick="onlyPreferred(${t.id})">Только желательные</button>
+      <span class="text-xs text-slate-500">Клик по ячейке: свободен → желательно → занят. Кнопка слева делает «занят» всё, что не зелёное.</span></div>`;
+  }
+  return card('Преподаватели', `<div class="grid md:grid-cols-2 gap-6"><div><table class="w-full"><thead><tr>${th('ФИО')}${th('Макс. пар/день')}<th></th></tr></thead><tbody>${rows}</tbody></table></div><div>${grid}</div></div>`,
+    `<button class="${btnCls}" onclick="addTeacher()">+ Преподаватель</button>`);
+}
+
+function lessonsCard() {
+  const rows = state.lessons.map(l => `<tr class="border-t border-slate-100">
+    <td class="pr-2 py-1 min-w-[10rem]">${sel(state.subjects.map(s => [s.id, s.name]), l.subject_id, `upd('lessons',${l.id},'subject_id',+this.value)`)}</td>
+    <td class="pr-2 py-1 min-w-[8rem]">${sel(state.groups.map(g => [g.id, g.name]), l.group_id, `upd('lessons',${l.id},'group_id',+this.value)`)}</td>
+    <td class="pr-2 py-1 min-w-[10rem]">${sel(state.teachers.map(t => [t.id, t.name]), l.teacher_id, `upd('lessons',${l.id},'teacher_id',+this.value)`)}</td>
+    <td class="pr-2 py-1 w-20"><input type="number" min="1" class="${inputCls}" value="${l.per_week}" oninput="upd('lessons',${l.id},'per_week',+this.value)"></td>
+    <td class="pr-2 py-1">${dayChips('lessons', l)}</td>
+    <td class="pr-2 py-1 w-44">${sel([['', 'Как у предмета'], ...Object.entries(ROOM_TYPES)], l.room_type ?? '', `upd('lessons',${l.id},'room_type',this.value||null)`)}</td>
+    <td class="py-1">${delBtn(`delLesson(${l.id})`)}</td></tr>`).join('');
+  const table = state.lessons.length ? `<table class="w-full"><thead><tr>${th('Предмет')}${th('Группа')}${th('Преподаватель')}${th('Пар/нед')}${th('Доп. ограничение по дням')}${th('Тип аудитории')}<th></th></tr></thead><tbody>${rows}</tbody></table>
+    <p class="text-xs text-slate-500 mt-2">Дни занятия пересекаются с днями предмета. Все пары недели могут оказаться в один день — ограничений на это нет.</p>`
+    : '<p class="text-sm text-slate-500">Нагрузки нет. Добавьте занятия или загрузите демо-кейс.</p>';
+  return card('Учебная нагрузка', table, `<button class="${btnCls}" onclick="addLesson()">+ Занятие</button>`);
+}
+
+function pinsCard() {
+  const slots = state.slots;
+  const rows = state.pins.map((p, i) => {
+    const l = byId(state.lessons, p.lesson_id), s = l && byId(state.subjects, l.subject_id), g = l && byId(state.groups, l.group_id),
+      t = l && byId(state.teachers, l.teacher_id), r = byId(state.rooms, p.room_id), sl = byId(slots, p.slot_id);
+    return `<tr class="border-t border-slate-100"><td class="py-1 pr-3">${esc(s?.name)}</td><td class="pr-3">${esc(g?.name)}</td><td class="pr-3">${esc(t?.name)}</td>
+      <td class="pr-3">${DAYS[p.day]}, ${esc(sl?.name)}</td><td class="pr-3">ауд. ${esc(r?.name)}</td><td>${delBtn(`unpin(${i})`)}</td></tr>`;
+  }).join('');
+  return card('Закреплённые занятия', state.pins.length ? `<table class="w-full text-sm"><tbody>${rows}</tbody></table>
+    <p class="text-xs text-slate-500 mt-2">При генерации эти пары стоят ровно здесь, остальное строится вокруг них.</p>`
+    : '<p class="text-sm text-slate-500">Закреплённых занятий нет. Закрепляйте пары кнопкой-булавкой на вкладке «Расписание».</p>');
+}
+
+// ------------------------------------------------------------------ рендер: расписание
+const PIN_SVG = on => `<svg viewBox="0 0 24 24" width="15" height="15" fill="${on ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>`;
+
+function renderSchedule() {
+  if (!result || !result.schedule?.length) {
+    return `<div class="bg-white border border-line rounded-lg p-10 text-center text-slate-500">Расписания пока нет. Настройте данные и нажмите «Сгенерировать расписание».</div>`;
+  }
+  const m = result.meta, conflicts = findConflicts(result), nConf = Object.keys(conflicts).length, st = calcStats(result);
+  const lists = { group: m.groups, teacher: m.teachers, room: m.rooms };
+  const modeLabels = { group: 'По группам', teacher: 'По преподавателям', room: 'По аудиториям' };
+  const list = lists[ui.mode];
+  if (!list.some(e => e.id === ui.entity)) ui.entity = list[0]?.id ?? null;
+
+  const tabs = Object.entries(modeLabels).map(([k, l]) => `<button onclick="ui.mode='${k}';ui.entity=null;render()" class="px-3 py-1.5 ${ui.mode === k ? 'bg-ink text-white' : 'bg-white hover:bg-slate-50'}">${l}</button>`).join('');
+  const picker = `<select onchange="ui.entity=+this.value;render()" class="${inputCls} !w-auto min-w-[12rem]">${list.map(e => `<option value="${e.id}" ${e.id === ui.entity ? 'selected' : ''}>${esc(e.name)}</option>`).join('')}</select>`;
+
+  const items = result.schedule.filter(a => a[ui.mode + '_id'] === ui.entity);
+  const head = m.day_names.map(d => `<th class="px-2 py-2 text-left font-medium border-b border-l border-line">${d}</th>`).join('');
+  const rows = m.slots.map(s => `<tr><td class="px-2 py-2 align-top border-b border-line text-sm whitespace-nowrap bg-slate-50 w-24">
+      <div class="font-medium">${esc(s.name)}</div><div class="text-xs text-slate-500">${esc(s.start)}–${esc(s.end)}</div></td>
+    ${m.day_names.map((_, d) => {
+      const cell = items.filter(a => a.day === d && a.slot_id === s.id);
+      return `<td class="p-1 align-top border-b border-l border-line min-w-[10.5rem] h-24" ondragover="dragOver(event)" ondragleave="dragLeave(event)" ondrop="dropCard(event,${d},${s.id})">
+        <div class="flex flex-col gap-1 h-full">${cell.map(a => lessonCard(a, conflicts[a.uid])).join('')}</div></td>`;
+    }).join('')}</tr>`).join('');
+
+  const statusCls = result.status === 'OPTIMAL' ? 'bg-emerald-100 text-emerald-900' : 'bg-amber-100 text-amber-900';
+  const confBadge = nConf ? `<span class="text-xs px-2 py-1 rounded bg-red-100 text-red-800 font-medium">Конфликтов: ${nConf}</span>` : `<span class="text-xs px-2 py-1 rounded bg-emerald-100 text-emerald-900">Без конфликтов</span>`;
+  return `<div class="bg-white border border-line rounded-lg">
+    <div class="flex flex-wrap items-center gap-3 px-4 py-3 border-b border-line">
+      <nav class="flex rounded-md border border-line overflow-hidden text-sm">${tabs}</nav>${picker}
+      <div class="flex-1"></div>
+      ${confBadge}<span class="text-xs px-2 py-1 rounded ${statusCls}" title="Статус последней генерации">${esc(result.status)}</span>
+      <span class="text-sm text-slate-600">Занятий: ${result.schedule.length} · окон: ${st.windows} · в желаемых слотах: ${st.hits} · закреплено: ${state.pins.length}</span>
+      <button class="${btnCls}" onclick="pinAll(true)">Закрепить всё</button><button class="${btnCls}" onclick="pinAll(false)">Открепить всё</button>
+    </div>
+    <p class="px-4 py-2 text-xs text-slate-500 border-b border-line">Перетаскивайте пары между ячейками и меняйте аудиторию — конфликты подсвечиваются красным. Булавка закрепляет пару: при «Пересчитать» она останется на месте, а остальное перестроится вокруг.</p>
+    <div class="overflow-x-auto"><table class="w-full border-collapse"><thead><tr><th class="border-b border-line"></th>${head}</tr></thead><tbody>${rows}</tbody></table></div></div>`;
+}
+
+function lessonCard(a, problems) {
+  const c = subjectColor(a.subject), bad = !!problems;
+  const roomSel = `<select onchange="changeRoom(${a.uid},+this.value)" class="bg-transparent border-b border-dashed border-slate-400 text-sm max-w-[6.5rem]">${result.meta.rooms.map(r => `<option value="${r.id}" ${r.id === a.room_id ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select>`;
+  return `<div class="lesson-card rounded px-2 py-1.5 text-sm leading-snug flex-1 ${bad ? 'outline outline-2 outline-red-500' : ''}" draggable="true"
+      ondragstart="dragStart(event,${a.uid})" ondragend="dragEnd(event)" style="background:${bad ? '#fde8e6' : c.bg};border-left:4px solid ${c.bar}" ${bad ? `title="${esc(problems.join('\n'))}"` : ''}>
+    <div class="flex items-start justify-between gap-1"><span class="font-semibold">${esc(a.subject)}</span>
+      <button onclick="togglePin(${a.uid})" title="${a.pinned ? 'Открепить' : 'Закрепить'}" class="${a.pinned ? 'text-accent' : 'text-slate-400 hover:text-slate-700'}">${PIN_SVG(a.pinned)}</button></div>
+    <div>${esc(a.teacher)}</div>
+    <div class="text-slate-600 flex items-center gap-1 flex-wrap">${esc(a.group)} · ауд. ${roomSel}</div>
+    ${bad ? `<ul class="mt-1 text-xs text-red-700">${problems.map(p => `<li>${esc(p)}</li>`).join('')}</ul>` : ''}</div>`;
+}
+
+render();
+initProjects();
+</script>
+</body>
+</html>
