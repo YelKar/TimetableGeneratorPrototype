@@ -1,0 +1,11 @@
+/* Страница формы для преподавателя */
+.form-shell { max-width: 880px; margin: 0 auto; padding: 16px; }
+.form-card { padding: 28px 32px 32px; }
+.steps { display: flex; gap: 6px; margin: 4px 0 24px; flex-wrap: wrap; }
+.step-dot { height: 6px; flex: 1; min-width: 20px; border-radius: 99px; background: var(--graphite-10); border: 0; padding: 0; }
+.step-dot.done { background: var(--brand-orange); opacity: .55; }
+.step-dot.current { background: var(--brand-orange); }
+.form-card h1 { font-size: 26px; font-weight: 300; }
+.lesson-head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.form-foot { display: flex; justify-content: space-between; margin-top: 28px; gap: 10px; }
+.callout { background: var(--orange-8); border-left: 4px solid var(--brand-orange); padding: 12px 16px; border-radius: 0 var(--radius-sm) var(--radius-sm) 0; font-size: 13px; }

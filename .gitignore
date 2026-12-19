@@ -1,4 +1,4 @@
-projects
-.venv
-__pycache__
-
+backend/data/
+*.pyc
+__pycache__/
+.pytest_cache/
