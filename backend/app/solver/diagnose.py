@@ -33,6 +33,9 @@ def diagnose(c: Ctx) -> list[str]:
     lessons = [built.lits[i] for i in core_set if i in built.lits]
     if not lessons:
         return []
+    if len(lessons) == 1:
+        return [f"Занятие {c.title(lessons[0])} невозможно разместить при его собственных условиях "
+                f"(дни, аудитории, блок подряд, занятость и лимит преподавателя). Ослабьте эти условия."]
     names = "; ".join(c.title(l) for l in lessons)
     pins = " Закреплённые пары тоже участвуют в конфликте." if c.cfg.pins else ""
     return [f"Конфликтует набор занятий: {names}. По отдельности каждое можно разместить, а вместе — нет "

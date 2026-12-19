@@ -81,7 +81,7 @@ function copyModal() {
     body: h`${fieldBox('Название копии', h`<input class="input" name="name" required value="${p.meta.name} (копия)">`)}
       <div class="row"><button type="button" class="btn btn-sm" data-preset="full">Полная копия</button>
         <button type="button" class="btn btn-sm" data-preset="clean">Чистая: только структура</button></div>
-      <p class="note" style="margin-top:-8px">«Чистая» копирует звонки, аудитории, группы, преподавателей, предметы и занятия, но без оценок времени, дней недели, пожеланий и расписания.</p>
+      <p class="note" style="margin-top:-8px">«Чистая» копирует слоты, аудитории, группы, преподавателей, предметы и занятия, но без оценок времени, дней недели, пожеланий и расписания.</p>
       <div class="stack" style="gap:8px">${COPY_OPTIONS.map(o => h`<label class="switch"><input type="checkbox" name="opt" value="${o.key}" ${COPY_PRESETS.full[o.key] ? raw('checked') : ''}>
         <span>${o.label}<br><span class="note">${o.hint}</span></span></label>`)}</div>`,
     onMount: dlg => {

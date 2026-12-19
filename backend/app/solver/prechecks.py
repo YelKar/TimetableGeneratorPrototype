@@ -80,8 +80,15 @@ def precheck(c: Ctx) -> list[str]:
         if cap < l.per_week:
             errs.append(f"{c.title(l)}: нужно {l.per_week} пар в неделю, но с учётом разрешённых дней, "
                         f"занятости преподавателя и лимита «в день» помещается максимум {cap}.")
-        if l.paired and l.paired_strict and l.per_week < 2:
-            errs.append(f"{c.title(l)}: нельзя «сдвоить» одну пару в неделю. Увеличьте число пар или выключите сдвоенность.")
+        if l.block > 1 and l.block_strict:
+            if l.per_week < l.block:
+                errs.append(f"{c.title(l)}: нельзя поставить {l.block} пар подряд, когда в неделе их {l.per_week}. "
+                            f"Уменьшите длину блока или увеличьте число пар.")
+            elif l.block > S:
+                errs.append(f"{c.title(l)}: блок из {l.block} пар не помещается в день: слотов всего {S}.")
+            elif t.max_per_day and l.block > t.max_per_day:
+                errs.append(f"{c.title(l)}: блок из {l.block} пар подряд, а {t.name} ведёт не больше {t.max_per_day} пар в день. "
+                            f"Уменьшите блок или снимите лимит преподавателя.")
 
     for gid, load in group_load.items():
         if load > D * S:
@@ -94,6 +101,6 @@ def precheck(c: Ctx) -> list[str]:
                         f"доступно максимум {cap}.")
     total = sum(l.per_week for l in cfg.lessons)
     if cfg.rooms and total > len(cfg.rooms) * D * S:
-        errs.append(f"Всего пар {total}, а аудиторных слотов за неделю {len(cfg.rooms) * D * S}. Добавьте аудитории или звонки.")
+        errs.append(f"Всего пар {total}, а аудиторных слотов за неделю {len(cfg.rooms) * D * S}. Добавьте аудитории или слоты.")
     errs += check_pins(c, cfg.pins)
     return errs

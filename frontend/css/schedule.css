@@ -20,10 +20,12 @@ table.score-grid { border-collapse: separate; border-spacing: 3px; user-select: 
 .stat { font-size: 12px; color: var(--brand-muted); }
 .stat b { color: var(--brand-graphite); font-weight: 700; }
 .sch-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--radius); }
-table.sch { width: 100%; border-collapse: collapse; min-width: 880px; }
+table.sch { width: 100%; border-collapse: collapse; table-layout: fixed; }
 .sch th { text-align: left; font-size: 12px; font-weight: 500; color: var(--brand-muted); padding: 10px 12px; border-bottom: 1px solid var(--line); }
-.sch td { border-bottom: 1px solid var(--line); border-left: 1px solid var(--line); padding: 5px; vertical-align: top; height: 92px; min-width: 150px; }
-.sch td.slot { border-left: 0; min-width: 96px; width: 96px; background: var(--graphite-5); padding: 10px 12px; }
+.sch td { border-bottom: 1px solid var(--line); border-left: 1px solid var(--line); padding: 5px; vertical-align: top; height: 92px; overflow: hidden; }
+.sch th:first-child, .sch td.slot { width: 92px; }
+.sch td.slot { border-left: 0; background: var(--graphite-5); padding: 10px 12px; }
+.lesson-card { overflow-wrap: anywhere; }
 .sch tr:last-child td { border-bottom: 0; }
 .sch td.dragover { background: var(--orange-14); }
 .cell-stack { display: flex; flex-direction: column; gap: 4px; height: 100%; }

@@ -5,17 +5,14 @@ from .context import Ctx
 
 def validate_refs(cfg: s.ScheduleConfig) -> list[str]:
     errs: list[str] = []
-    for name, items in [("звонки", cfg.slots), ("аудитории", cfg.rooms), ("группы", cfg.groups),
+    for name, items in [("слоты", cfg.slots), ("аудитории", cfg.rooms), ("группы", cfg.groups),
                         ("преподаватели", cfg.teachers), ("предметы", cfg.subjects), ("занятия", cfg.lessons)]:
         ids = [i.id for i in items]
         if len(ids) != len(set(ids)):
             errs.append(f"Повторяющиеся ID в разделе «{name}».")
     if not cfg.slots:
-        errs.append("Не задано ни одного звонка (слота).")
+        errs.append("Не задано ни одного слота.")
     c = Ctx(cfg)
-    for sub in cfg.subjects:
-        if any(not 0 <= d < cfg.days for d in sub.allowed_days):
-            errs.append(f"Предмет «{sub.name}»: день вне диапазона недели.")
     for l in cfg.lessons:
         label = f"Занятие №{l.id}"
         if l.subject_id not in c.subjects:
@@ -32,12 +29,12 @@ def validate_refs(cfg: s.ScheduleConfig) -> list[str]:
                 break
     for t in cfg.teachers:
         if any(ref.slot_id not in c.slots or ref.day >= cfg.days for ref in t.scores):
-            errs.append(f"Преподаватель {t.name}: оценка времени ссылается на несуществующий день или звонок.")
+            errs.append(f"Преподаватель {t.name}: оценка времени ссылается на несуществующий день или слот.")
     for l in cfg.lessons:
         if any(ref.slot_id not in c.slots or ref.day >= cfg.days for ref in l.slot_scores):
-            errs.append(f"Занятие №{l.id}: оценка времени ссылается на несуществующий день или звонок.")
+            errs.append(f"Занятие №{l.id}: оценка времени ссылается на несуществующий день или слот.")
     for p in cfg.pins:
         if p.lesson_id not in c.lessons or p.slot_id not in c.slots or p.room_id not in c.rooms or p.day >= cfg.days:
-            errs.append("Есть закреплённая пара, ссылающаяся на удалённое занятие, звонок, аудиторию или день.")
+            errs.append("Есть закреплённая пара, ссылающаяся на удалённое занятие, слот, аудиторию или день.")
             break
     return errs

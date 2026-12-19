@@ -1,7 +1,7 @@
 // Формы для преподавателей: создать ссылки, собрать ответы и применить их к проекту.
 import * as api from '../api.js';
 import { h, byId, fmtDateTime, raw } from '../utils.js';
-import { commit, state } from '../store.js';
+import { commit, emit, state } from '../store.js';
 import { icon } from '../ui/icons.js';
 import { confirmDialog, openModal } from '../ui/modal.js';
 import { fieldBox } from '../ui/components.js';
@@ -36,6 +36,22 @@ function listBody() {
   });
   return h`<div class="table-wrap"><table class="table" style="--x:0"><thead><tr><th>Преподаватель</th><th>Статус</th><th>Ссылка</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
     <p class="note">${f.title} · создана ${fmtDateTime(f.createdAt)}. Ссылку можно открыть повторно и изменить ответ.</p>`;
+}
+
+/** Сколько ответов преподавателей пришло и ещё не применено. */
+export function freshCount() {
+  const f = state.project?.form, st = state.ui.formStatus;
+  if (!f || !st?.teachers) return 0;
+  return st.teachers.filter(s => s.submitted_at && statusOf(f, f.teachers.find(t => t.token === s.token) || {}, s).fresh).length;
+}
+/** Тихо проверяет сервер на новые ответы; при появлении — подсказка и значок на кнопке «Формы». */
+export async function pollForms() {
+  const f = state.project?.form; if (!f) return;
+  const before = freshCount();
+  try { state.ui.formStatus = await api.formStatus(f.id, f.key); } catch { state.ui.formStatus = state.ui.formStatus || { teachers: [] }; return; }
+  const now = freshCount();
+  if (now !== before) emit();
+  if (now > before) toast(`Новые ответы преподавателей: ${now}`, { action: { label: 'Открыть', fn: openFormsModal }, ms: 9000 });
 }
 
 export function openFormsModal() {

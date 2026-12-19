@@ -36,7 +36,7 @@ def demo_config() -> ScheduleConfig:
         Subject(id=2, name="Физика"),
         Subject(id=3, name="Информатика", required_tags=["Компьютерный"]),
         Subject(id=4, name="Литература"),
-        Subject(id=5, name="Физкультура", required_tags=["Спортзал"], allowed_days=[1]),  # строго во вторник
+        Subject(id=5, name="Физкультура", required_tags=["Спортзал"]),
     ]
     plan = [(1, 1, 3), (2, 2, 2), (3, 4, 2), (4, 5, 2), (5, 3, 1)]  # (предмет, преподаватель, пар/нед)
     lessons, lid = [], 0
@@ -45,7 +45,9 @@ def demo_config() -> ScheduleConfig:
             lid += 1
             l = Lesson(id=lid, subject_id=subj, group_id=gid, teacher_id=tid, per_week=n)
             if subj == 3:
-                l.paired = True                                   # информатика — сдвоенными парами
+                l.block = 2                                       # информатика — по 2 пары подряд
+            if subj == 5:
+                l.allowed_days = [1]                              # физкультура — строго во вторник
             if subj == 1 and gid == 2:
                 l.rooms_preferred = RoomCriteria(rooms=[1])       # мат. группа Б — желательно ауд. 101
             lessons.append(l)

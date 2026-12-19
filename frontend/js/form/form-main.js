@@ -1,8 +1,8 @@
 // Страница формы для преподавателя: пошаговое заполнение по своим предметам.
 import * as api from '../api.js';
 import { h, raw, $, clone, pluralize } from '../utils.js';
-import { SPREAD_MODES, WEEK_NOTE } from '../config.js';
-import { wireComponents, chipChecks, fieldBox, stepper } from '../ui/components.js';
+import { BLOCK_OPTIONS, SPREAD_MODES, WEEK_NOTE } from '../config.js';
+import { wireComponents, chipChecks, fieldBox, multiPicker, selectBox, stepper } from '../ui/components.js';
 import { mountScoreGrid } from '../ui/score-grid.js';
 import { icon } from '../ui/icons.js';
 
@@ -16,9 +16,9 @@ function initAnswer() {
     scores: clone(prev?.scores ?? t.scores), max_per_day: prev ? prev.max_per_day : t.max_per_day, comment: prev?.comment || '',
     lessons: t.lessons.map(l => {
       const p = prev?.lessons.find(x => x.lesson_id === l.lesson_id);
-      const src = p || { slot_scores: l.slot_scores, rooms_preferred: l.rooms_preferred, spread: l.spread, min_gap_days: l.min_gap_days, paired: l.paired, comment: '' };
+      const src = p || { slot_scores: l.slot_scores, rooms_preferred: l.rooms_preferred, spread: l.spread, min_gap_days: l.min_gap_days, block: l.block, comment: '' };
       return { lesson_id: l.lesson_id, slot_scores: clone(src.slot_scores), tags: [...(src.rooms_preferred.tags || [])], rooms: [...(src.rooms_preferred.rooms || [])],
-        spread: src.spread, min_gap_days: src.min_gap_days || 1, paired: !!src.paired, comment: src.comment || '' };
+        spread: src.spread, min_gap_days: src.min_gap_days || 1, block: src.block || 1, comment: src.comment || '' };
     }),
   };
 }
@@ -38,19 +38,19 @@ function stepIntro() {
 
 function stepLesson(i) {
   const l = data.teacher.lessons[i], a = ans.lessons[i];
-  const roomOpts = data.rooms.map(r => [r.id, `${r.name} · ${r.capacity} мест`]);
+  const roomOpts = data.rooms.map(r => [r.id, r.name, `${r.capacity} мест`]);
   return h`<div class="lesson-head"><h1>${l.subject}</h1><span class="muted">${l.group} · ${l.group_size} чел. · ${l.per_week} ${pluralize(l.per_week, ['пара', 'пары', 'пар'])} в неделю</span></div>
     <div class="stack" style="gap:22px;margin-top:18px">
       <section><div class="sub-title" style="margin-bottom:6px">Время для этого предмета</div>
         <p class="note" style="margin-bottom:8px">Необязательно. Если для предмета время особенно важно (например, лекции лучше утром) — отметьте. Иначе оставьте как есть: учтётся общее время из первого шага.</p><div id="grid" data-no-autofocus></div></section>
       <section><div class="sub-title" style="margin-bottom:6px">Аудитория</div>
         ${data.tags.length ? fieldBox('Что нужно в аудитории (желательно)', chipChecks('tags', data.tags.map(t => [t, t]), a.tags)) : ''}
-        ${fieldBox('Предпочитаемые аудитории', chipChecks('rooms', roomOpts, a.rooms), 'Можно не выбирать.')}</section>
+        ${fieldBox('Предпочитаемые аудитории', multiPicker('rooms', roomOpts, a.rooms, { placeholder: 'Без предпочтений' }), 'Можно не выбирать.')}</section>
       <section><div class="sub-title" style="margin-bottom:6px">Как разнести пары по неделе</div>
         <div class="segmented vertical">${Object.entries(SPREAD_MODES).map(([k, t]) => h`<label><input type="radio" name="spread" value="${k}" ${a.spread === k ? raw('checked') : ''}>${t}${k === 'even' ? ' (по умолчанию)' : ''}</label>`)}</div>
         <div class="row" style="margin-top:10px"><span class="muted">Минимум дней между занятиями:</span>${stepper('gap', a.min_gap_days, { min: 1, max: 3 })}</div>
         <p class="note" style="margin-top:6px">${WEEK_NOTE}</p>
-        ${l.per_week >= 2 ? h`<label class="switch" style="margin-top:12px"><input type="checkbox" name="paired" ${a.paired ? raw('checked') : ''}> Хочу сдвоенные пары (подряд в один день)</label>` : ''}</section>
+        ${l.per_week >= 2 ? h`<div style="margin-top:14px">${fieldBox('Пары подряд в один день', selectBox('block', BLOCK_OPTIONS.filter(([n]) => n <= Math.max(1, l.per_week)), a.block), 'Например, «По 2» — хочу, чтобы пары стояли подряд, без окон между ними.')}</div>` : ''}</section>
       <section>${fieldBox('Комментарий по предмету (необязательно)', h`<textarea class="textarea" id="lcomment">${a.comment}</textarea>`)}</section></div>`;
 }
 
@@ -60,7 +60,7 @@ function stepReview() {
     <p class="muted" style="margin:6px 0 16px">После отправки вы сможете вернуться по этой же ссылке и изменить ответы.</p>
     <div class="stack" style="gap:8px">
       <div>Общее время: <span class="badge dark">занят ${n(0, ans.scores)}</span> <span class="badge">не желательно ${n(1, ans.scores)}</span> <span class="badge orange">желательно ${n(3, ans.scores)}</span></div>
-      ${ans.lessons.map((a, i) => { const l = data.teacher.lessons[i]; return h`<div><b>${l.subject}</b> · ${l.group}: ${SPREAD_MODES[a.spread]}${a.spread === 'min_gap' ? ` (≥${a.min_gap_days} дн.)` : ''}${a.paired ? ', сдвоенные' : ''}${a.tags.length ? `, теги: ${a.tags.join(', ')}` : ''}${a.slot_scores.length ? ', своё время задано' : ''}</div>`; })}
+      ${ans.lessons.map((a, i) => { const l = data.teacher.lessons[i]; return h`<div><b>${l.subject}</b> · ${l.group}: ${SPREAD_MODES[a.spread]}${a.spread === 'min_gap' ? ` (≥${a.min_gap_days} дн.)` : ''}${a.block > 1 ? `, по ${a.block} подряд` : ''}${a.tags.length ? `, теги: ${a.tags.join(', ')}` : ''}${a.slot_scores.length ? ', своё время задано' : ''}</div>`; })}
     </div>${error ? h`<div class="banner error" style="margin-top:16px">${error}</div>` : ''}`;
 }
 
@@ -95,13 +95,13 @@ function wireStep() {
   } else if (step < total() - 1) {
     const a = ans.lessons[step - 1];
     mountScoreGrid(grid, { days: data.days, slots: data.slots, scores: a.slot_scores, onChange: s => { a.slot_scores = s; } });
+    card.addEventListener('pickerchange', e => { if (e.detail.name === 'rooms') a.rooms = e.detail.values.map(Number); });
     card.addEventListener('change', e => {
       const el = e.target;
       if (el.name === 'tags') a.tags = [...card.querySelectorAll('input[name=tags]:checked')].map(x => x.value);
-      if (el.name === 'rooms') a.rooms = [...card.querySelectorAll('input[name=rooms]:checked')].map(x => +x.value);
       if (el.name === 'spread') a.spread = el.value;
       if (el.name === 'gap') a.min_gap_days = Math.max(1, Math.min(3, +el.value || 1));
-      if (el.name === 'paired') a.paired = el.checked;
+      if (el.name === 'block') a.block = Math.max(1, +el.value || 1);
     });
     $('#lcomment').oninput = e => { a.comment = e.target.value; };
   }
@@ -111,7 +111,7 @@ async function submit() {
   busy = true; error = ''; render();
   const body = { scores: ans.scores, max_per_day: ans.max_per_day, comment: ans.comment,
     lessons: ans.lessons.map(a => ({ lesson_id: a.lesson_id, slot_scores: a.slot_scores, rooms_preferred: { tags: a.tags, rooms: a.rooms, min_capacity: null },
-      spread: a.spread, min_gap_days: a.min_gap_days, paired: a.paired, comment: a.comment })) };
+      spread: a.spread, min_gap_days: a.min_gap_days, block: a.block, comment: a.comment })) };
   try { await api.submitTeacherForm(token, body); sent = true; } catch (e) { error = e.message; }
   busy = false; render();
 }

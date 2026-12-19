@@ -34,6 +34,8 @@ def build_model(c: Ctx, with_assumptions: bool = False) -> Built:
     D, S = cfg.days, len(cfg.slots)
     slot_ids = [s.id for s in cfg.slots]
     day_pen = (list(w.day_penalty) + [0] * 7)[:7]
+    load_pen = (list(w.load_penalty) + [0] * 9)[:9]
+    slot_pen = [x.penalty for x in cfg.slots]
 
     base_time = {(b.lesson_id, b.day, b.slot_id) for b in cfg.baseline}
     base_full = {(b.lesson_id, b.day, b.slot_id, b.room_id) for b in cfg.baseline}
@@ -66,7 +68,7 @@ def build_model(c: Ctx, with_assumptions: bool = False) -> Built:
                     by_group[(l.group_id, d, sl)].append(v)
                     by_room[(r.id, d, sl)].append(v)
 
-                    coef = day_pen[d] - r.score - w.teacher_wish * delta - w.room_wish * c.room_wish_hits(l, r)
+                    coef = day_pen[d] + slot_pen[sl] - r.score - w.teacher_wish * delta - w.room_wish * c.room_wish_hits(l, r)
                     if w.inertia and (l.id, d, sid) in base_time:   # награда за «осталось на месте»
                         coef -= w.inertia
                         if (l.id, d, sid, r.id) in base_full:
@@ -140,25 +142,38 @@ def build_model(c: Ctx, with_assumptions: bool = False) -> Built:
                             model.Add(viol >= u1 + u2 - 1)
                             spacing_terms.append(viol)
                             built.spacing_viol.append(viol)
-        if l.paired:
+        if l.block > 1:
+            # Каждая пара занятия должна входить в непрерывный блок из >= N пар в один день.
+            N = min(l.block, S)
             for d in range(D):
+                occ = [by_lesson_slot.get((l.id, d, sl)) for sl in range(S)]
+                if not any(occ):
+                    continue
+                windows = {}
+                for t in range(S - N + 1):
+                    cells = occ[t:t + N]
+                    if any(cell is None for cell in cells):
+                        continue                                   # в окне есть слот, где занятие поставить нельзя
+                    wv = model.NewBoolVar(f"blk_{l.id}_{d}_{t}")
+                    for cell in cells:
+                        model.Add(wv <= sum(cell))                 # окно «включено» только если все слоты заняты
+                    windows[t] = wv
                 for sl in range(S):
-                    cur = by_lesson_slot.get((l.id, d, sl))
+                    cur = occ[sl]
                     if not cur:
                         continue
-                    nb = []
-                    for n in (sl - 1, sl + 1):
-                        if 0 <= n < S:
-                            nb += by_lesson_slot.get((l.id, d, n), [])
-                    if l.paired_strict:
-                        model.Add(sum(cur) <= sum(nb))
+                    covering = [windows[t] for t in range(max(0, sl - N + 1), min(sl, S - N) + 1) if t in windows]
+                    if l.block_strict:
+                        model.Add(sum(cur) <= sum(covering))
                     else:
                         lonely = model.NewBoolVar(f"lonely_{l.id}_{d}_{sl}")
-                        model.Add(lonely >= sum(cur) - sum(nb))
+                        model.Add(lonely >= sum(cur) - sum(covering))
                         spacing_terms.append(lonely)
                         built.spacing_viol.append(lonely)
 
-    # ---- Окна у групп ----
+    # ---- Окна у групп и нагрузка группы в день ----
+    load_table = load_pen[:S + 1]
+    load_terms = []
     for g in cfg.groups:
         for d in range(D):
             busy = []
@@ -166,6 +181,12 @@ def build_model(c: Ctx, with_assumptions: bool = False) -> Built:
                 b = model.NewBoolVar(f"busy_{g.id}_{d}_{sl}")
                 model.Add(b == sum(by_group.get((g.id, d, sl), [])))
                 busy.append(b)
+            if any(load_table):
+                cnt = model.NewIntVar(0, S, f"cnt_{g.id}_{d}")
+                model.Add(cnt == sum(busy))
+                cost = model.NewIntVar(min(load_table), max(load_table), f"load_{g.id}_{d}")
+                model.AddElement(cnt, load_table, cost)            # стоимость зависит от числа пар в этот день
+                load_terms.append(cost)
             if S < 3:
                 continue
             before = [model.NewBoolVar(f"bf_{g.id}_{d}_{sl}") for sl in range(S)]
@@ -183,5 +204,5 @@ def build_model(c: Ctx, with_assumptions: bool = False) -> Built:
                 model.Add(win >= before[sl] + after[sl] - busy[sl] - 1)
                 built.window_vars.append(win)
 
-    model.Minimize(w.windows * sum(built.window_vars) + w.spacing * sum(spacing_terms) + sum(obj_terms))
+    model.Minimize(w.windows * sum(built.window_vars) + w.spacing * sum(spacing_terms) + sum(obj_terms) + sum(load_terms))
     return built

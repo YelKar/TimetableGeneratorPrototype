@@ -17,4 +17,5 @@ export const SPREAD_MODES = {
 };
 export const WEEK_NOTE = 'Неделя считается замкнутой: между пятницей и понедельником два дня (сб и вс), а не три.';
 export const VERSION_LIMIT = 30;
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
+export const BLOCK_OPTIONS = [[1, 'Не важно'], [2, 'По 2 пары подряд'], [3, 'По 3 пары подряд'], [4, 'По 4 пары подряд'], [5, 'По 5 пар подряд'], [6, 'По 6 пар подряд']];

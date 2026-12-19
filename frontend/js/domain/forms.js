@@ -10,7 +10,7 @@ export function buildFormSpec(project, title) {
     lessons: cfg.lessons.filter(l => l.teacher_id === t.id).map(l => ({
       lesson_id: l.id, subject: byId(cfg.subjects, l.subject_id)?.name || '?', group: byId(cfg.groups, l.group_id)?.name || '?',
       group_size: byId(cfg.groups, l.group_id)?.size || 0, per_week: l.per_week, slot_scores: l.slot_scores,
-      rooms_preferred: { ...emptyCriteria(), ...l.rooms_preferred }, spread: l.spread, min_gap_days: l.min_gap_days, paired: l.paired,
+      rooms_preferred: { ...emptyCriteria(), ...l.rooms_preferred }, spread: l.spread, min_gap_days: l.min_gap_days, block: l.block,
     })),
   })).filter(t => t.lessons.length);
   return { title, days: cfg.days, slots: cfg.slots, rooms: cfg.rooms.map(r => ({ id: r.id, name: r.name, capacity: r.capacity, tags: r.tags })), tags, teachers };
@@ -29,7 +29,7 @@ export function applyAnswer(cfg, teacherId, ans) {
     l.slot_scores = clone(la.slot_scores);
     l.rooms_preferred = { tags: la.rooms_preferred.tags || [], min_capacity: la.rooms_preferred.min_capacity ?? null, rooms: la.rooms_preferred.rooms || [] };
     l.spread = la.spread; l.min_gap_days = la.min_gap_days; l.gap_strict = false;
-    l.paired = la.paired; l.paired_strict = false;
+    l.block = la.block || 1; l.block_strict = false;
     if (la.comment) l.note = la.comment;
     sum.lessons++;
   }

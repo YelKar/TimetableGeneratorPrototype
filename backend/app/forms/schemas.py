@@ -17,7 +17,7 @@ class FormLesson(BaseModel):
     rooms_preferred: RoomCriteria = Field(default_factory=RoomCriteria)
     spread: Literal["even", "min_gap", "off"] = "even"
     min_gap_days: int = 1
-    paired: bool = False
+    block: int = Field(default=1, ge=1, le=8)
 
 
 class FormTeacher(BaseModel):
@@ -50,7 +50,7 @@ class LessonAnswer(BaseModel):
     rooms_preferred: RoomCriteria = Field(default_factory=RoomCriteria)
     spread: Literal["even", "min_gap", "off"] = "even"
     min_gap_days: int = Field(default=1, ge=1, le=3)
-    paired: bool = False
+    block: int = Field(default=1, ge=1, le=8)
     comment: str = ""
 
 

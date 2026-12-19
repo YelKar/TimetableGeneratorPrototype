@@ -93,15 +93,74 @@ def test_strict_min_gap_and_cyclic_week():
                 assert min(b - a, 7 - (b - a)) >= 2, days            # Сб и Пн — соседи через Вс: расстояние 2
 
 
-def test_paired_strict_needs_neighbor():
+def test_block_strict_two_in_a_row():
     cfg = demo()
     for l in cfg["lessons"]:
         if l["subject_id"] == 3:
-            l["paired_strict"] = True
+            l.update(block=2, block_strict=True)
     r = gen(cfg)
     for gid in (1, 2):
         slots = sorted((a["day"], a["slot_id"]) for a in r["schedule"] if a["subject"] == "Информатика" and a["group_id"] == gid)
         assert slots[0][0] == slots[1][0] and abs(slots[0][1] - slots[1][1]) == 1
+
+
+def test_block_of_three_and_four():
+    cfg = demo()
+    cfg["teachers"][3]["max_per_day"] = None                                       # у Козловой в демо лимит 3 пары в день
+    for l in cfg["lessons"]:
+        if l["subject_id"] == 3 and l["group_id"] == 1:
+            l.update(per_week=3, block=3, block_strict=True)
+        if l["subject_id"] == 3 and l["group_id"] == 2:
+            l.update(per_week=4, block=4, block_strict=True)
+    r = gen(cfg)
+    assert r["status"] in ("OPTIMAL", "FEASIBLE"), r["errors"]
+    for gid, n in ((1, 3), (2, 4)):
+        slots = sorted((a["day"], a["slot_id"]) for a in r["schedule"] if a["subject"] == "Информатика" and a["group_id"] == gid)
+        assert len(slots) == n and len({d for d, _ in slots}) == 1                 # все в один день
+        ids = [s for _, s in slots]
+        assert ids == list(range(ids[0], ids[0] + n))                               # подряд
+
+
+def test_block_larger_than_week_explained():
+    cfg = demo()
+    for l in cfg["lessons"]:
+        if l["subject_id"] == 3:
+            l.update(per_week=2, block=3, block_strict=True)
+    r = gen(cfg)
+    assert r["status"] == "INFEASIBLE" and "подряд" in r["errors"][0]
+
+
+def test_block_vs_teacher_limit_explained():
+    cfg = demo()                                                                   # у Козловой максимум 3 пары в день
+    for l in cfg["lessons"]:
+        if l["subject_id"] == 3 and l["group_id"] == 2:
+            l.update(per_week=4, block=4, block_strict=True)
+    r = gen(cfg)
+    assert r["status"] == "INFEASIBLE" and "Козлова" in r["errors"][0] and "не больше 3" in r["errors"][0]
+
+
+def test_lesson_days_only_on_lesson():
+    cfg = demo()
+    assert all("allowed_days" not in s for s in cfg["subjects"])
+    r = gen(cfg)
+    assert all(a["day"] == 1 for a in r["schedule"] if a["subject"] == "Физкультура")
+
+
+def test_slot_penalty_reduces_first_pairs():
+    cfg = demo()
+    before = sum(a["slot_id"] == 1 for a in gen(cfg)["schedule"])
+    cfg["slots"][0]["penalty"] = 50
+    after = sum(a["slot_id"] == 1 for a in gen(cfg)["schedule"])
+    assert after < before and after <= 1, (before, after)
+
+
+def test_group_load_penalty_avoids_long_days():
+    cfg = demo()
+    cfg["weights"]["load_penalty"] = [0, 0, 0, 0, 60, 120, 200, 300, 400]           # 4 пары в день — почти запрет
+    cfg["weights"]["day_penalty"] = [0] * 7
+    r = gen(cfg)
+    per_day = Counter((a["group_id"], a["day"]) for a in r["schedule"])
+    assert max(per_day.values()) <= 3, per_day
 
 
 def test_pins_and_pin_errors():

@@ -39,9 +39,6 @@ class Ctx:
     # ---- дни ----
     def eff_days(self, l: s.Lesson) -> list[int]:
         days = set(range(self.cfg.days))
-        sub = self.subjects[l.subject_id]
-        if sub.allowed_days:
-            days &= set(sub.allowed_days)
         if l.allowed_days:
             days &= set(l.allowed_days)
         return sorted(days)

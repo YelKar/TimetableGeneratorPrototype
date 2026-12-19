@@ -9,6 +9,7 @@ class Slot(BaseModel):
     name: str
     start: str  # "09:00"
     end: str    # "10:30"
+    penalty: int = Field(default=0, ge=0, le=100)     # штраф за каждую пару в этом слоте («меньше первых пар»)
 
 
 class Room(BaseModel):
@@ -44,7 +45,6 @@ class Subject(BaseModel):
     id: int
     name: str
     required_tags: list[str] = Field(default_factory=list)    # какие теги обязательны у аудитории
-    allowed_days: list[int] = Field(default_factory=list)     # пусто = любой день
 
 
 class RoomCriteria(BaseModel):
@@ -61,7 +61,7 @@ class Lesson(BaseModel):
     group_id: int
     teacher_id: int
     per_week: int = Field(ge=1)
-    allowed_days: Optional[list[int]] = None                  # доп. ограничение (пересекается с днями предмета)
+    allowed_days: Optional[list[int]] = None                  # ограничение по дням недели (пусто = любой день)
 
     rooms_required: RoomCriteria = Field(default_factory=RoomCriteria)   # жёстко
     rooms_preferred: RoomCriteria = Field(default_factory=RoomCriteria)  # мягко
@@ -72,8 +72,8 @@ class Lesson(BaseModel):
     spread: Literal["even", "min_gap", "off"] = "even"        # even = максимально разнести; min_gap = не ближе N дней
     min_gap_days: int = Field(default=1, ge=1, le=3)          # сколько дней минимум между занятиями (для min_gap)
     gap_strict: bool = False                                  # min_gap как жёсткое условие
-    paired: bool = False                                      # пары идут сдвоенными (подряд в один день)
-    paired_strict: bool = False
+    block: int = Field(default=1, ge=1, le=8)                 # пары идут подряд блоками не короче N (1 = не важно)
+    block_strict: bool = False
 
 
 class Pin(BaseModel):
@@ -92,6 +92,8 @@ class Weights(BaseModel):
     inertia: int = Field(default=2, ge=0)         # награда за то, что пара осталась на прежнем месте
     # штраф за каждую пару в этот день недели (Пн..Вс); суббота «нежелательна», но не запрещена
     day_penalty: list[int] = Field(default_factory=lambda: [0, 0, 0, 0, 0, 8, 0])
+    # штраф за день у группы с N парами (индекс = N): 3 пары — ок, 4 — ещё нормально, 5 — не очень, 6 — избегаем
+    load_penalty: list[int] = Field(default_factory=lambda: [0, 0, 0, 0, 1, 4, 10, 20, 30])
 
 
 class ScheduleConfig(BaseModel):

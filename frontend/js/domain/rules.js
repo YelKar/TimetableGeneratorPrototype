@@ -8,8 +8,6 @@ export const toPin = a => ({ lesson_id: a.lesson_id, day: a.day, slot_id: a.slot
 
 export function effDays(cfg, l) {
   let d = [...Array(cfg.days).keys()];
-  const s = byId(cfg.subjects, l.subject_id);
-  if (s?.allowed_days?.length) d = d.filter(x => s.allowed_days.includes(x));
   if (l.allowed_days?.length) d = d.filter(x => l.allowed_days.includes(x));
   return d;
 }
@@ -34,13 +32,15 @@ export function scoresAt(cfg, l, day, slotId) {
 }
 
 export function scheduleSig(schedule) { return schedule.map(a => `${a.lesson_id}|${a.day}|${a.slot_id}|${a.room_id}`).sort().join(';'); }
-const stable = o => JSON.stringify(o, (_, v) => (v && typeof v === 'object' && !Array.isArray(v)) ? Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]])) : v);
-export const configKey = cfg => { const { seed, time_limit_sec, baseline, ...rest } = cfg; return stable(rest); };
+const stable = o => JSON.stringify(o, (k, v) => k === 'note' ? undefined : (v && typeof v === 'object' && !Array.isArray(v)) ? Object.fromEntries(Object.keys(v).sort().map(k2 => [k2, v[k2]])) : v);
+/** Ключ условий: всё, что влияет на расчёт, кроме seed, лимита времени, закреплений и заметок. */
+export const configKey = cfg => { const { seed, time_limit_sec, baseline, pins, ...rest } = cfg; return stable(rest); };
 
-export function isDirty(project) {
-  const r = project?.result;
-  return !!r && (configKey(project.config) !== configKey(r.cfg) || scheduleSig(r.schedule) !== r.genSig);
-}
+/** Изменились условия или параметры после последней генерации (показываем плашку «Обновить»). */
+export const isConfigDirty = project => { const r = project?.result; return !!r && configKey(project.config) !== configKey(r.cfg); };
+/** Расписание правили руками (перенос пар, закрепления). Плашку не показываем, кнопка «Обновить» доступна. */
+export const isScheduleEdited = project => { const r = project?.result; return !!r && (scheduleSig(r.schedule) !== r.genSig || stable(project.config.pins) !== stable(r.cfg.pins)); };
+export const isDirty = project => isConfigDirty(project) || isScheduleEdited(project);
 
 export function findConflicts(c, res) {
   const out = {}, add = (uid, m) => (out[uid] ||= []).push(m);

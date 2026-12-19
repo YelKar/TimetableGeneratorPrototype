@@ -1,6 +1,6 @@
 import { h, raw, byId } from '../utils.js';
 import { DAYS } from '../config.js';
-import { commit, isDirty, state } from '../store.js';
+import { commit, isConfigDirty, state } from '../store.js';
 import { emptyState } from '../ui/components.js';
 import { icon, pinIcon } from '../ui/icons.js';
 import { openModal } from '../ui/modal.js';
@@ -17,7 +17,7 @@ export function render() {
     return h`<div class="view">${emptyState('Расписания ещё нет', 'Задайте условия на соседних вкладках и нажмите «Сгенерировать».',
       h`<button class="btn btn-primary" data-action="gen-first">${icon('play')} Сгенерировать</button>`)}</div>`;
   }
-  const m = r.meta, conflicts = findConflicts(c, r), nConf = Object.keys(conflicts).length, st = calcStats(c, r), dirty = isDirty();
+  const m = r.meta, conflicts = findConflicts(c, r), nConf = Object.keys(conflicts).length, st = calcStats(c, r), dirty = isConfigDirty();
   const lists = { group: m.groups, teacher: m.teachers, room: m.rooms };
   const list = lists[ui.mode];
   if (!list.some(e => e.id === ui.entity)) ui.entity = list[0]?.id ?? null;
@@ -30,23 +30,37 @@ export function render() {
   </tbody></table></div>`;
 
   return h`<div class="view">
-    ${dirty ? h`<div class="banner warn row"><span>Условия или расписание изменились. Нажмите «Обновить» — расписание пересчитается, уже стоящие пары по возможности останутся на местах.</span>
+    ${dirty ? h`<div class="banner warn row"><span>Условия или параметры изменились. Нажмите «Обновить» — расписание пересчитается, уже стоящие пары по возможности останутся на местах.</span>
       <span class="spacer"></span><button class="btn btn-primary btn-sm" data-action="gen-update" ${ui.loading ? raw('disabled') : ''}>${icon('refresh')} Обновить</button></div>` : ''}
     <div class="sch-toolbar">
       <div class="segmented">${Object.entries(MODES).map(([k, t]) => h`<button type="button" class="${ui.mode === k ? 'active' : ''}" data-action="sch-mode" data-mode="${k}">${t}</button>`)}</div>
       <select class="select sm" style="width:auto;min-width:180px" data-change="sch-entity" aria-label="Что показать">${list.map(e => h`<option value="${e.id}" ${e.id === ui.entity ? raw('selected') : ''}>${e.name}</option>`)}</select>
       <span class="spacer"></span>
-      <span class="stat">Пар: <b>${r.schedule.length}</b></span>
-      <span class="stat">Окон: <b>${st.windows}</b></span>
-      <span class="stat" title="Занятия в желаемое / нежелательное время">Пожелания: <b>+${st.liked} / −${st.disliked}</b></span>
-      ${st.changed ? h`<span class="stat" title="Сдвинуто относительно предыдущего расписания">Сдвинуто: <b>${st.changed}</b></span>` : ''}
-      ${nConf ? h`<span class="badge danger">Конфликтов: ${nConf}</span>` : h`<span class="badge">Без конфликтов</span>`}
-      <span class="badge" title="Одни условия и один seed дают одно и то же расписание">seed ${c.seed}</span>
+      <span class="stat" title="Сколько занятий стоит в расписании">Пар: <b>${r.schedule.length}</b></span>
+      <span class="stat" title="Пустые пары между занятиями групп в один день. Чем меньше, тем плотнее расписание у студентов.">Окон: <b>${st.windows}</b></span>
+      <span class="stat" title="Занятия в желаемое время (+) и в нежелательное (−) по оценкам преподавателей и занятий">Пожелания: <b>+${st.liked} / −${st.disliked}</b></span>
+      ${st.changed ? h`<span class="stat" title="Сколько пар сменили день или слот после «Обновить»">Сдвинуто: <b>${st.changed}</b></span>` : ''}
+      ${nConf ? h`<span class="badge danger" title="Пары, нарушающие жёсткие правила. Появляются после ручных правок.">Конфликтов: ${nConf}</span>` : h`<span class="badge" title="Жёсткие правила соблюдены">Без конфликтов</span>`}
+      <span class="badge" title="Номер варианта генерации: те же условия и тот же seed дают то же расписание">seed ${c.seed}</span>
+      <button class="icon-btn" data-action="stats-help" aria-label="Что значат показатели">${icon('help')}</button>
       <button class="btn btn-sm btn-ghost" data-action="pin-all">Закрепить всё</button>
       <button class="btn btn-sm btn-ghost" data-action="unpin-all">Открепить всё</button>
     </div>
     <p class="note" style="margin-bottom:10px">Перетаскивайте пары между ячейками. Булавка закрепляет пару: при пересчёте она останется на месте.</p>
     ${grid}</div>`;
+}
+
+function statsHelp() {
+  openModal({
+    title: 'Что значат показатели', size: 'md', cancelLabel: 'Понятно',
+    body: h`<div class="stack" style="gap:14px">
+      <div><b>Пар</b><div class="muted">Сколько занятий стоит в расписании.</div></div>
+      <div><b>Окон</b><div class="muted">«Окно» — пустая пара между двумя занятиями группы в один день. Показатель — сумма окон по всем группам; чем меньше, тем плотнее расписание у студентов.</div></div>
+      <div><b>Пожелания +N / −M</b><div class="muted">+N занятий стоят в желаемое время (оценка «Желательно» у преподавателя или занятия), −M — в нежелательное («Не желательно»). Занятия, где плюсы и минусы гасят друг друга, не считаются.</div></div>
+      <div><b>Сдвинуто</b><div class="muted">Сколько пар сменили день или слот после кнопки «Обновить». Показывается только после обновления. Оранжевая точка на карточке отмечает такую пару.</div></div>
+      <div><b>Конфликтов</b><div class="muted">Пары, нарушающие жёсткие правила: преподаватель или группа заняты одновременно, аудитория занята, мала или не подходит, преподаватель в это время «занят». Только что сгенерированное расписание конфликтов не содержит; они появляются после ручных правок.</div></div>
+      <div><b>seed</b><div class="muted">Номер варианта генерации. Те же условия и тот же seed всегда дают то же расписание. «Перегенерировать» берёт новый seed и строит другой вариант.</div></div></div>`,
+  });
 }
 
 function card(a, problems, isPinned) {
@@ -105,6 +119,7 @@ export function initScheduleEvents() {
 
 register({
   'gen-first': () => runGeneration('first'),
+  'stats-help': statsHelp,
   'sch-mode': d => { state.ui.mode = d.mode; state.ui.entity = null; document.dispatchEvent(new Event('app:render')); },
   'sch-entity': (d, el) => { state.ui.entity = +el.value; document.dispatchEvent(new Event('app:render')); },
   'open-card': d => openCard(+d.uid),

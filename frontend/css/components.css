@@ -130,3 +130,16 @@ details.section > .section-body { padding: 4px 14px 16px; display: flex; flex-di
 .recent-list { margin-top: 22px; display: flex; flex-direction: column; border-top: 1px solid var(--line); }
 .recent-item { display: flex; align-items: center; gap: 12px; padding: 12px 4px; border-bottom: 1px solid var(--line); background: none; border-left: 0; border-right: 0; border-top: 0; text-align: left; width: 100%; }
 .recent-item:hover { background: var(--graphite-5); }
+
+/* Выпадающий выбор из многих вариантов */
+.picker { position: relative; }
+.picker-trigger { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; height: 38px; padding: 0 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--brand-white); text-align: left; font-size: 14px; }
+.picker-trigger:hover { border-color: var(--brand-muted); }
+.picker-trigger span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.picker-pop { position: fixed; z-index: 300; background: var(--brand-white); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow-pop); padding: 10px; display: flex; flex-direction: column; gap: 8px; max-height: 330px; }
+.picker-list { overflow-y: auto; flex: 1; display: flex; flex-direction: column; }
+.picker-item { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: var(--radius-sm); cursor: pointer; font-size: 14px; }
+.picker-item:hover { background: var(--graphite-5); }
+.picker-item .note { margin-left: auto; }
+.picker-item input { accent-color: var(--brand-orange); width: 16px; height: 16px; margin: 0; }
+.picker-foot { display: flex; align-items: center; }

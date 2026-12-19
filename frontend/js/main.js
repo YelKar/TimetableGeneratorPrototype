@@ -2,28 +2,29 @@
 import { h, raw, $ } from './utils.js';
 import { initActions, register } from './ui/actions.js';
 import { icon } from './ui/icons.js';
-import { state, subscribe, isDirty } from './store.js';
+import { state, subscribe, isDirty, isConfigDirty } from './store.js';
 import { runGeneration } from './generation.js';
 import * as lessons from './views/lessons.js';
 import * as teachers from './views/teachers.js';
 import * as groups from './views/groups.js';
 import * as rooms from './views/rooms.js';
 import * as subjects from './views/subjects.js';
-import * as slots from './views/slots.js';
+import './views/slots.js';
 import * as settings from './views/settings.js';
 import * as schedule from './views/schedule.js';
 import * as start from './views/start.js';
 import './views/history.js';
-import './views/forms.js';
+import { freshCount, pollForms } from './views/forms.js';
 import { tryAutoOpen } from './views/project-actions.js';
 
-const TABS = [['lessons', 'Занятия', lessons], ['teachers', 'Преподаватели', teachers], ['groups', 'Группы', groups], ['rooms', 'Аудитории', rooms],
-  ['subjects', 'Предметы', subjects], ['slots', 'Звонки', slots], ['settings', 'Параметры', settings]];
+const TABS = [['lessons', 'Занятия', lessons], ['subjects', 'Предметы', subjects], ['teachers', 'Преподаватели', teachers],
+  ['groups', 'Группы', groups], ['rooms', 'Аудитории', rooms], ['settings', 'Параметры', settings]];
 
 function actionButtons() {
   const { project: p, ui } = state, busy = ui.loading, spin = busy ? icon('refresh', 'spin') : null;
   const history = h`<button class="btn" data-action="open-history" ${p.history.length ? '' : raw('disabled')}>${icon('history')} История</button>`;
-  const forms = h`<button class="btn" data-action="open-forms">${icon('mail')} Формы</button>`;
+  const fresh = freshCount();
+  const forms = h`<button class="btn" data-action="open-forms">${icon('mail')} Формы${fresh ? h` <span class="badge orange">${fresh}</span>` : ''}</button>`;
   const dl = state.handle ? '' : h`<button class="btn" data-action="project-menu">${icon('download')} Сохранить</button>`;
   if (!p.result) return h`${history}${forms}${dl}<button class="btn btn-primary" data-action="gen-first" ${busy ? raw('disabled') : ''}>${spin || icon('play')} ${busy ? 'Считаю…' : 'Сгенерировать'}</button>`;
   const dirty = isDirty();
@@ -40,7 +41,7 @@ function banner() {
 export function render() {
   const app = $('#app'), y = window.scrollY;
   if (!state.project) { app.innerHTML = String(start.render()); return; }
-  const { project: p, ui } = state, dirty = isDirty();
+  const { project: p, ui } = state, dirty = isConfigDirty();
   const tabBtn = (k, label, extra = '') => h`<button class="tab ${ui.tab === k ? 'active' : ''}" data-action="tab" data-tab="${k}">${label}${extra}</button>`;
   const view = ui.tab === 'schedule' ? schedule.render() : (TABS.find(t => t[0] === ui.tab) || TABS[0])[2].render();
   app.innerHTML = String(h`<div class="page"><div class="card">
@@ -51,6 +52,7 @@ export function render() {
     <div class="tabs">${TABS.map(([k, l]) => tabBtn(k, l))}<span class="sep"></span>${tabBtn('schedule', 'Расписание', dirty ? h`<span class="dot" title="Есть изменения"></span>` : '')}</div>
     ${banner()}${view}</div></div>`);
   window.scrollTo(0, y);
+  if (p.form && ui.formStatus == null && !ui.formPolling) { ui.formPolling = true; pollForms().finally(() => { ui.formPolling = false; }); }
   if (ui.search) { const i = $('[data-search]'); if (i) { i.value = ui.search; i.dispatchEvent(new Event('input', { bubbles: true })); } }
 }
 
@@ -67,6 +69,7 @@ export async function init() {
   subscribe(render);
   document.addEventListener('app:render', render);
   document.addEventListener('input', e => { if (e.target.matches('[data-search]')) state.ui.search = e.target.value; });
+  setInterval(() => { if (state.project?.form && !document.hidden) pollForms(); }, 20000);
   await start.loadStartData();
   render();
   if (await tryAutoOpen()) return;
